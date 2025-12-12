@@ -1,0 +1,212 @@
+#!/bin/bash
+
+Protocol_UDP=(67 68 161 162 )
+Protocol_TCP=(23 25 143 3306 5432 80 443 8080)
+LISTE_TCP=" ${Protocol_TCP[*]} "
+LISTE_UDP=" ${Protocol_UDP[*]} "
+Fw_mode=0
+
+
+show_etat(){
+
+
+    if [[ $Fw_mode = 1 ]];then
+        echo "--- État Iptables (Chaîne INPUT) ---"
+    # La commande que vous avez définie
+        sudo iptables -L INPUT -n --line-numbers
+    elif [[ $Fw_mode = 2 ]]; then    
+        echo "--- État UFW ---"
+    # Commande pour afficher le statut UFW
+    sudo ufw status verbose
+    elif [[ $Fw_mode = 0 ]]; then
+        echo "Aucun pare-feu n'a été configuré via ce script ($Fw_mode)."
+        echo "Veuillez choisir l'option -m ou -i pour commencer la configuration."
+    fi
+
+}
+
+menu() {
+    echo "--------------------------------------------------------"
+    echo "--------------## MENU PRINCIPAL ##----------------------"
+    echo "-------------###FireWall/Pare-feu###--------------------"
+    echo "--------------------------------------------------------"
+    echo "Options disponibles :"
+    echo " -m : Instalation de Iptable + Configuration des port"
+    echo " -i : Mise en place de ufw + configuration des port"
+    echo " -a : Verification de l'etat duFireWall"
+    echo " -u : Petite documentation (Conseillé à lire)"
+    echo " -w : QUITTER le script."
+    echo "--------------------------------------------------------"
+    read -p "Veuillez choisir une option : " Option
+}
+
+
+while [[ "$Option" != "-w" ]]; do
+    menu
+    
+    echo "Argument fourni : $Option"
+    echo "--- Début du traitement ---"
+
+    case "$Option" in
+        "-m")
+        if [[ $Fw_mode = 2 ]]; then
+             echo "   [ATTENTION] UFW (Option -i) est déjà configuré. IPTables ne peut être installé/configuré."
+             sleep 2
+             continue
+        fi
+
+        Fw_mode=1
+            echo "Demarage de la configuration Iptables.."
+            sudo iptables -F
+            sudo iptables -X
+            sudo iptables -Z
+            echo "Suppression des anciennes règles Iptables."
+
+            sudo iptables -P INPUT DROP
+
+            sudo iptables -P FORWARD DROP
+
+            sudo iptables -P OUTPUT ACCEPT
+
+            echo "Mise en place de regle essentielles"
+
+            sudo iptables -A INPUT -i lo -j ACCEPT
+            sudo iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+        
+            echo "Configuration de base de Iptables effectuer"
+            echo " "
+            echo " "
+            Choix1="y"
+                while [ "$Choix1" != "n"  ]; do
+                echo " ## Creation de la  liste blanche ## "
+                read -p "Quelle type de protocol utilise le service de votre Port ? (UDP ou TCP) " NomProtocole
+                echo " "
+                if [[ $NomProtocole == "UDP" ]]; then
+                    read -p "quelle port voullez allow : " Nomduport
+                    if [[ "$LISTE_UDP" =~ " $Nomduport " ]]; then
+            
+                        sudo iptables -A INPUT -p udp --dport "$Nomduport" -j ACCEPT
+                        echo "Succès :Règle Iptables ajoutée : $Nomduport/UDP autorisé.."
+                    else
+                    echo "Échec : $Nomduport non trouvé."
+                fi
+        
+                elif [[ $NomProtocole == "TCP" ]]; then
+                    
+                    if [[ "$LISTE_TCP" =~ " $Nomduport " ]]; then
+                        sudo iptables -A INPUT -p tcp --dport "$Nomduport" -j ACCEPT		
+                        echo "Succès Règle Iptables ajoutée : $Nomduport/TCP autorisé.."
+                    else
+                        echo "Échec : $Nomduport non trouvé."
+                    fi
+                else
+                    echo "commande non valide.... veuillier entrez UDP ou TCP" 
+
+                fi 
+                read -p "Voulez-vous ajouter un autre port? (y/n) " Choix1
+            done
+            echo "Mise en place de la SAVE..."
+            echo "Check de l'instalation de netfilter-persistent... "
+            
+            if command -v netfilter-persistent &> /dev/null; then
+                echo "  'outil de persistance est installé."
+            else
+                # Installation si manquant
+                echo "   'netfilter-persistent' est manquant. Installation en cours..."
+                sudo apt update > /dev/null 2>&1
+                sudo apt install -y netfilter-persistent
+            
+            
+            if ! command -v netfilter-persistent &> /dev/null; then
+                echo "   [ERREUR FATALE] L'installation a échoué ou l'outil n'est pas dans le PATH."
+                echo "   La persistance des règles ne peut être garantie."
+                exit 1
+            fi
+            echo "   Installation réussie."
+        fi
+        
+        # Sauvegarde finale
+        sudo netfilter-persistent save
+        echo "    Règles Iptables sauvegardées pour persistance au redémarrage."
+
+
+        ;;
+		"-i")
+        echo "option2"
+        if [[ $Fw_mode = 1 ]]; then
+            echo "  UFW (Option -i) est déjà configuré. IPTables ne peut être installé/configuré."
+            sleep 2
+            continue
+        fi
+        Fw_mode=2
+       
+        Choix="y"
+        while [ "$Choix" != "n"  ]; do
+
+            read -p "Quelle type de protocol utilise le service de votre Port ? (UDP ou TCP) " NomProtocole
+
+            if [[ $NomProtocole == "UDP" ]]; then
+                read -r -p "quelle port voullez allow : " Nomduport
+                    if [[ "$LISTE_UDP" =~ " $Nomduport " ]]; then
+                    
+                    sudo ufw allow $Nomduport/udp
+                    echo "Succès : $Nomduport allow."
+                    
+
+                    else
+                    echo "Échec : $Nomduport non trouvé."
+                    fi
+                
+            elif [[ $NomProtocole == "TCP" ]]; then
+                read -r -p "quelle port voullez allow : " Nomduport
+                    if [[ "$LISTE_TCP" =~ " $Nomduport " ]]; then
+                    sudo ufw allow $Nomduport/tcp		
+                    echo "Succès : $Nomduport allow."
+                    else
+                    echo "Échec : $Nomduport non trouvé."
+                    fi
+
+            else
+                    echo "commande non valide.... veuillier entrez UDP ou TCP" 
+
+            fi
+            
+            
+            echo "------------------------------------------------------"
+            read -p "Voulez-vous ajouter un autre port? (y/n) " Choix
+            
+        done 
+        echo "Fin de la configuration UFW. Toutes les règles ont été appliquées."
+
+    
+        ;;
+
+        "-a")
+        show_etat
+
+
+
+        ;;
+
+        "-u")
+        echo "option4"
+
+        ;;
+
+        "-w")
+        echo " Au revoir "
+        break
+
+        ;;
+
+        *)
+        echo "ERREUR : '$Option'  non reconnue."
+        echo "euillez choisir une option du menu"
+        
+        ;;
+    esac
+
+    echo "---"
+    echo "Fin du traitement."
+
+done
